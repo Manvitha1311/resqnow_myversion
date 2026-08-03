@@ -6,8 +6,10 @@ import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.ContactsContract
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -375,7 +377,7 @@ fun DashboardScreen(navController: NavController) {
     val sharedPrefs = context.getSharedPreferences("ResQNowPrefs", Context.MODE_PRIVATE)
 
     val parentNumber = sharedPrefs.getString("parent_number", "") ?: ""
-    
+
     var contacts by remember {
         val savedContacts = sharedPrefs.getStringSet("emergency_contacts", emptySet()) ?: emptySet()
         val allContacts = if (parentNumber.isNotBlank()) savedContacts + parentNumber else savedContacts
@@ -403,7 +405,8 @@ fun DashboardScreen(navController: NavController) {
             Manifest.permission.RECORD_AUDIO,
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,
-            Manifest.permission.SEND_SMS
+            Manifest.permission.SEND_SMS,
+            Manifest.permission.READ_CONTACTS
         ).apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
@@ -419,6 +422,25 @@ fun DashboardScreen(navController: NavController) {
             Toast.makeText(context, "All Permissions Granted", Toast.LENGTH_SHORT).show()
         } else {
             Toast.makeText(context, "Some permissions were denied. App may not function correctly.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // Launcher for picking a contact from the device's Contacts app
+    val contactPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickContact()
+    ) { uri: Uri? ->
+        uri?.let {
+            val phoneNumber = getPhoneNumberFromContactUri(context, it)
+            if (!phoneNumber.isNullOrBlank()) {
+                if (phoneNumber !in contacts) {
+                    contacts = contacts + phoneNumber
+                    sharedPrefs.edit().putStringSet("emergency_contacts", contacts.toSet()).apply()
+                } else {
+                    Toast.makeText(context, "That contact is already in the list", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                Toast.makeText(context, "Couldn't read a phone number from that contact", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -523,20 +545,65 @@ fun DashboardScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Emergency Contacts - Removed manual entry as per user request
-            Spacer(modifier = Modifier.height(8.dp))
-
             Text(
                 text = "Monitoring Contacts",
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
             )
 
+            // Add contact - manual entry
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = newContact,
+                    onValueChange = { newContact = it },
+                    label = { Text("Add number") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(onClick = {
+                    val trimmed = newContact.trim()
+                    if (trimmed.isNotBlank() && trimmed !in contacts) {
+                        contacts = contacts + trimmed
+                        sharedPrefs.edit().putStringSet("emergency_contacts", contacts.toSet()).apply()
+                        newContact = ""
+                    }
+                }) {
+                    Text("Add")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Add contact - pick from device Contacts app
+            OutlinedButton(
+                onClick = {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS)
+                        == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        contactPickerLauncher.launch(null)
+                    } else {
+                        launcher.launch(permissionsToRequest)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Person, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Pick from Contacts")
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
             LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 items(contacts) { contact ->
                     val isParent = contact == parentNumber
                     ListItem(
-                        headlineContent = { 
+                        headlineContent = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(contact)
                                 if (isParent) {
@@ -695,7 +762,7 @@ fun DetailsScreen(navController: NavController) {
                         .putString("parent_number", emergencyNumber)
                         .putString("police_station", policeStation)
                         .apply()
-                    
+
                     navController.navigate("dashboard") {
                         popUpTo("details") { inclusive = true }
                     }
@@ -790,6 +857,42 @@ fun showTimePicker(context: Context, currentTime: String, onTimeSelected: (Strin
     TimePickerDialog(context, { _, h, m ->
         onTimeSelected(String.format(Locale.getDefault(), "%02d:%02d", h, m))
     }, hour, minute, true).show()
+}
+
+/**
+ * Given a contact URI returned by the system Contacts picker, resolves the
+ * contact's primary phone number and strips it down to digits/+ only.
+ */
+fun getPhoneNumberFromContactUri(context: Context, contactUri: Uri): String? {
+    var phoneNumber: String? = null
+    context.contentResolver.query(contactUri, null, null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) {
+            val idIndex = cursor.getColumnIndex(ContactsContract.Contacts._ID)
+            val hasPhoneIndex = cursor.getColumnIndex(ContactsContract.Contacts.HAS_PHONE_NUMBER)
+            if (idIndex < 0 || hasPhoneIndex < 0) return null
+
+            val contactId = cursor.getString(idIndex)
+            val hasPhone = cursor.getInt(hasPhoneIndex)
+
+            if (hasPhone > 0) {
+                context.contentResolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    null,
+                    "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+                    arrayOf(contactId),
+                    null
+                )?.use { phoneCursor ->
+                    if (phoneCursor.moveToFirst()) {
+                        val numberIndex = phoneCursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                        if (numberIndex >= 0) {
+                            phoneNumber = phoneCursor.getString(numberIndex)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return phoneNumber?.replace(Regex("[^0-9+]"), "")
 }
 
 @Suppress("DEPRECATION")

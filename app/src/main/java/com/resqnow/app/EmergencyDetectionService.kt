@@ -170,12 +170,21 @@ class EmergencyDetectionService : Service() {
         }
     }
 
+    private fun hasPermission(permission: String): Boolean {
+        return androidx.core.content.ContextCompat.checkSelfPermission(this, permission) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
     private fun startListening() {
+        if (!hasPermission(android.Manifest.permission.RECORD_AUDIO)) {
+            Log.e("ResQNow", "RECORD_AUDIO not granted, cannot listen")
+            updateNotification("Microphone permission missing")
+            return
+        }
         try {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-            // Some devices need this to keep listening
             intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             speechRecognizer?.startListening(intent)
         } catch (e: Exception) {
@@ -191,6 +200,12 @@ class EmergencyDetectionService : Service() {
     @SuppressLint("MissingPermission")
     private fun triggerEmergencyResponse(isShutdown: Boolean = false) {
         Log.d("ResQNow", "Emergency Response Triggered (Shutdown=$isShutdown)")
+        if (!hasPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) &&
+            !hasPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            val prefix = if (isShutdown) "[Shutdown Alert] " else ""
+            sendEmergencySMS(prefix + "Location permission not granted")
+            return
+        }
         
         val fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
         fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)

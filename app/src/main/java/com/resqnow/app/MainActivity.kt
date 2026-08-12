@@ -6,10 +6,8 @@ import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.ContactsContract
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -163,7 +161,6 @@ fun LoginScreen(navController: NavController) {
                 .fillMaxWidth()
                 .padding(24.dp)
         ) {
-            // Header
             Spacer(modifier = Modifier.height(20.dp))
 
             Text(
@@ -190,7 +187,6 @@ fun LoginScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Email TextField
             OutlinedTextField(
                 value = email,
                 onValueChange = { email = it },
@@ -218,7 +214,6 @@ fun LoginScreen(navController: NavController) {
                 singleLine = true
             )
 
-            // Password TextField
             OutlinedTextField(
                 value = password,
                 onValueChange = { password = it },
@@ -247,7 +242,6 @@ fun LoginScreen(navController: NavController) {
                 singleLine = true
             )
 
-            // Forgot Password Link
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -266,7 +260,6 @@ fun LoginScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Login Button
             Button(
                 onClick = {
                     navController.navigate("details") {
@@ -292,7 +285,6 @@ fun LoginScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Divider with OR
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -322,7 +314,6 @@ fun LoginScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Google Login Button
             OutlinedButton(
                 onClick = {
                     // TODO: Handle Google login
@@ -349,7 +340,6 @@ fun LoginScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Sign Up Link
             Row(
                 horizontalArrangement = Arrangement.Center,
                 modifier = Modifier.fillMaxWidth()
@@ -377,13 +367,13 @@ fun DashboardScreen(navController: NavController) {
     val sharedPrefs = context.getSharedPreferences("ResQNowPrefs", Context.MODE_PRIVATE)
 
     val parentNumber = sharedPrefs.getString("parent_number", "") ?: ""
+    val policeNumber = sharedPrefs.getString("police_number", "") ?: ""
 
     var contacts by remember {
         val savedContacts = sharedPrefs.getStringSet("emergency_contacts", emptySet()) ?: emptySet()
-        val allContacts = if (parentNumber.isNotBlank()) savedContacts + parentNumber else savedContacts
+        val allContacts = (savedContacts + parentNumber + policeNumber).filter { it.isNotBlank() }
         mutableStateOf(allContacts.toList())
     }
-    var newContact by remember { mutableStateOf("") }
 
     var startTime by remember {
         mutableStateOf(sharedPrefs.getString("start_time", "09:00") ?: "09:00")
@@ -405,8 +395,7 @@ fun DashboardScreen(navController: NavController) {
             Manifest.permission.RECORD_AUDIO,
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,
-            Manifest.permission.SEND_SMS,
-            Manifest.permission.READ_CONTACTS
+            Manifest.permission.SEND_SMS
         ).apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
@@ -422,25 +411,6 @@ fun DashboardScreen(navController: NavController) {
             Toast.makeText(context, "All Permissions Granted", Toast.LENGTH_SHORT).show()
         } else {
             Toast.makeText(context, "Some permissions were denied. App may not function correctly.", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    // Launcher for picking a contact from the device's Contacts app
-    val contactPickerLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickContact()
-    ) { uri: Uri? ->
-        uri?.let {
-            val phoneNumber = getPhoneNumberFromContactUri(context, it)
-            if (!phoneNumber.isNullOrBlank()) {
-                if (phoneNumber !in contacts) {
-                    contacts = contacts + phoneNumber
-                    sharedPrefs.edit().putStringSet("emergency_contacts", contacts.toSet()).apply()
-                } else {
-                    Toast.makeText(context, "That contact is already in the list", Toast.LENGTH_SHORT).show()
-                }
-            } else {
-                Toast.makeText(context, "Couldn't read a phone number from that contact", Toast.LENGTH_SHORT).show()
-            }
         }
     }
 
@@ -551,57 +521,10 @@ fun DashboardScreen(navController: NavController) {
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
             )
 
-            // Add contact - manual entry
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = newContact,
-                    onValueChange = { newContact = it },
-                    label = { Text("Add number") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                Button(onClick = {
-                    val trimmed = newContact.trim()
-                    if (trimmed.isNotBlank() && trimmed !in contacts) {
-                        contacts = contacts + trimmed
-                        sharedPrefs.edit().putStringSet("emergency_contacts", contacts.toSet()).apply()
-                        newContact = ""
-                    }
-                }) {
-                    Text("Add")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Add contact - pick from device Contacts app
-            OutlinedButton(
-                onClick = {
-                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS)
-                        == PackageManager.PERMISSION_GRANTED
-                    ) {
-                        contactPickerLauncher.launch(null)
-                    } else {
-                        launcher.launch(permissionsToRequest)
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Default.Person, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Pick from Contacts")
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
             LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 items(contacts) { contact ->
                     val isParent = contact == parentNumber
+                    val isPolice = contact == policeNumber
                     ListItem(
                         headlineContent = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -612,16 +535,26 @@ fun DashboardScreen(navController: NavController) {
                                         contentColor = Color.White,
                                         modifier = Modifier.padding(start = 8.dp)
                                     ) {
-                                        Text("Primary", modifier = Modifier.padding(2.dp))
+                                        Text("Parent", modifier = Modifier.padding(2.dp))
+                                    }
+                                }
+                                if (isPolice) {
+                                    Badge(
+                                        containerColor = Color(0xFF2563EB),
+                                        contentColor = Color.White,
+                                        modifier = Modifier.padding(start = 8.dp)
+                                    ) {
+                                        Text("Police", modifier = Modifier.padding(2.dp))
                                     }
                                 }
                             }
                         },
                         trailingContent = {
-                            if (!isParent) {
+                            if (!isParent && !isPolice) {
                                 IconButton(onClick = {
                                     contacts = contacts - contact
-                                    sharedPrefs.edit().putStringSet("emergency_contacts", contacts.toSet()).apply()
+                                    val remaining = (contacts.toSet() - parentNumber - policeNumber)
+                                    sharedPrefs.edit().putStringSet("emergency_contacts", remaining).apply()
                                 }) {
                                     Icon(Icons.Default.Delete, contentDescription = "Delete")
                                 }
@@ -677,6 +610,7 @@ fun DetailsScreen(navController: NavController) {
     var name by remember { mutableStateOf(sharedPrefs.getString("user_name", "") ?: "") }
     var emergencyNumber by remember { mutableStateOf(sharedPrefs.getString("parent_number", "") ?: "") }
     var policeStation by remember { mutableStateOf(sharedPrefs.getString("police_station", "") ?: "") }
+    var policeNumber by remember { mutableStateOf(sharedPrefs.getString("police_number", "") ?: "") }
 
     Box(
         modifier = Modifier
@@ -738,9 +672,25 @@ fun DetailsScreen(navController: NavController) {
             OutlinedTextField(
                 value = policeStation,
                 onValueChange = { policeStation = it },
-                label = { Text("Nearby Police Station") },
+                label = { Text("Nearby Police Station (name)") },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedTextColor = Color(0xFF0F172A),
+                    unfocusedTextColor = Color(0xFF0F172A),
+                    focusedContainerColor = Color(0xFFF8FAFC),
+                    unfocusedContainerColor = Color(0xFFF8FAFC)
+                )
+            )
+
+            OutlinedTextField(
+                value = policeNumber,
+                onValueChange = { policeNumber = it },
+                label = { Text("Police Station Number") },
+                placeholder = { Text("The number that receives the SOS SMS") },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 colors = TextFieldDefaults.colors(
                     focusedTextColor = Color(0xFF0F172A),
                     unfocusedTextColor = Color(0xFF0F172A),
@@ -761,6 +711,7 @@ fun DetailsScreen(navController: NavController) {
                         .putString("user_name", name)
                         .putString("parent_number", emergencyNumber)
                         .putString("police_station", policeStation)
+                        .putString("police_number", policeNumber)
                         .apply()
 
                     navController.navigate("dashboard") {
@@ -786,6 +737,7 @@ fun ProfileScreen(navController: NavController) {
     val name = sharedPrefs.getString("user_name", "Not Set") ?: "Not Set"
     val parentNumber = sharedPrefs.getString("parent_number", "Not Set") ?: "Not Set"
     val policeStation = sharedPrefs.getString("police_station", "Not Set") ?: "Not Set"
+    val policeNumber = sharedPrefs.getString("police_number", "Not Set") ?: "Not Set"
 
     Scaffold(
         topBar = {
@@ -816,6 +768,8 @@ fun ProfileScreen(navController: NavController) {
                     ProfileItem(label = "Emergency Number", value = parentNumber)
                     HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = Color(0xFFE2E8F0))
                     ProfileItem(label = "Nearby Police Station", value = policeStation)
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = Color(0xFFE2E8F0))
+                    ProfileItem(label = "Police Station Number", value = policeNumber)
                 }
             }
 
@@ -857,42 +811,6 @@ fun showTimePicker(context: Context, currentTime: String, onTimeSelected: (Strin
     TimePickerDialog(context, { _, h, m ->
         onTimeSelected(String.format(Locale.getDefault(), "%02d:%02d", h, m))
     }, hour, minute, true).show()
-}
-
-/**
- * Given a contact URI returned by the system Contacts picker, resolves the
- * contact's primary phone number and strips it down to digits/+ only.
- */
-fun getPhoneNumberFromContactUri(context: Context, contactUri: Uri): String? {
-    var phoneNumber: String? = null
-    context.contentResolver.query(contactUri, null, null, null, null)?.use { cursor ->
-        if (cursor.moveToFirst()) {
-            val idIndex = cursor.getColumnIndex(ContactsContract.Contacts._ID)
-            val hasPhoneIndex = cursor.getColumnIndex(ContactsContract.Contacts.HAS_PHONE_NUMBER)
-            if (idIndex < 0 || hasPhoneIndex < 0) return null
-
-            val contactId = cursor.getString(idIndex)
-            val hasPhone = cursor.getInt(hasPhoneIndex)
-
-            if (hasPhone > 0) {
-                context.contentResolver.query(
-                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                    null,
-                    "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
-                    arrayOf(contactId),
-                    null
-                )?.use { phoneCursor ->
-                    if (phoneCursor.moveToFirst()) {
-                        val numberIndex = phoneCursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
-                        if (numberIndex >= 0) {
-                            phoneNumber = phoneCursor.getString(numberIndex)
-                        }
-                    }
-                }
-            }
-        }
-    }
-    return phoneNumber?.replace(Regex("[^0-9+]"), "")
 }
 
 @Suppress("DEPRECATION")

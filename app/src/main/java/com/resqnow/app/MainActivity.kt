@@ -6,8 +6,10 @@ import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -161,7 +163,6 @@ fun LoginScreen(navController: NavController) {
                 .fillMaxWidth()
                 .padding(24.dp)
         ) {
-            // Header
             Spacer(modifier = Modifier.height(20.dp))
 
             Text(
@@ -188,7 +189,6 @@ fun LoginScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Email TextField
             OutlinedTextField(
                 value = email,
                 onValueChange = { email = it },
@@ -216,7 +216,6 @@ fun LoginScreen(navController: NavController) {
                 singleLine = true
             )
 
-            // Password TextField
             OutlinedTextField(
                 value = password,
                 onValueChange = { password = it },
@@ -245,7 +244,6 @@ fun LoginScreen(navController: NavController) {
                 singleLine = true
             )
 
-            // Forgot Password Link
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -257,14 +255,12 @@ fun LoginScreen(navController: NavController) {
                     fontSize = 13.sp,
                     color = Color(0xFFE11D48),
                     fontWeight = FontWeight.Medium,
-                    modifier = Modifier
-                        .align(Alignment.CenterVertically)
+                    modifier = Modifier.align(Alignment.CenterVertically)
                 )
             }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Login Button
             Button(
                 onClick = {
                     navController.navigate("details") {
@@ -290,7 +286,6 @@ fun LoginScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Divider with OR
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -299,9 +294,7 @@ fun LoginScreen(navController: NavController) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 HorizontalDivider(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(1.dp),
+                    modifier = Modifier.weight(1f).height(1.dp),
                     color = Color(0xFFE2E8F0)
                 )
                 Text(
@@ -311,20 +304,15 @@ fun LoginScreen(navController: NavController) {
                     fontWeight = FontWeight.Medium
                 )
                 HorizontalDivider(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(1.dp),
+                    modifier = Modifier.weight(1f).height(1.dp),
                     color = Color(0xFFE2E8F0)
                 )
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Google Login Button
             OutlinedButton(
-                onClick = {
-                    // TODO: Handle Google login
-                },
+                onClick = { },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp),
@@ -332,10 +320,7 @@ fun LoginScreen(navController: NavController) {
                 colors = ButtonDefaults.outlinedButtonColors(
                     contentColor = Color(0xFF0F172A)
                 ),
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = Color(0xFFE2E8F0)
-                )
+                border = BorderStroke(1.dp, Color(0xFFE2E8F0))
             ) {
                 Text(
                     text = "🔍 Continue with Google",
@@ -347,7 +332,6 @@ fun LoginScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Sign Up Link
             Row(
                 horizontalArrangement = Arrangement.Center,
                 modifier = Modifier.fillMaxWidth()
@@ -375,13 +359,12 @@ fun DashboardScreen(navController: NavController) {
     val sharedPrefs = context.getSharedPreferences("ResQNowPrefs", Context.MODE_PRIVATE)
 
     val parentNumber = sharedPrefs.getString("parent_number", "") ?: ""
-    
+
     var contacts by remember {
         val savedContacts = sharedPrefs.getStringSet("emergency_contacts", emptySet()) ?: emptySet()
         val allContacts = if (parentNumber.isNotBlank()) savedContacts + parentNumber else savedContacts
         mutableStateOf(allContacts.toList())
     }
-    var newContact by remember { mutableStateOf("") }
 
     var startTime by remember {
         mutableStateOf(sharedPrefs.getString("start_time", "09:00") ?: "09:00")
@@ -411,21 +394,31 @@ fun DashboardScreen(navController: NavController) {
         }.toTypedArray()
     }
 
+    fun checkAllPermissions(): Boolean {
+        return permissionsToRequest.all {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    // Reactive state to control permission card visibility
+    var hasPermissions by remember { mutableStateOf(checkAllPermissions()) }
+
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
         val allGranted = permissions.entries.all { it.value }
+        hasPermissions = allGranted
         if (allGranted) {
             Toast.makeText(context, "All Permissions Granted", Toast.LENGTH_SHORT).show()
         } else {
-            Toast.makeText(context, "Some permissions were denied. App may not function correctly.", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Location & SMS permissions are required for GPS features.", Toast.LENGTH_LONG).show()
         }
     }
 
-    fun arePermissionsGranted(): Boolean {
-        return permissionsToRequest.all {
-            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
-        }
+    fun isGpsEnabled(): Boolean {
+        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        return locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
     }
 
     Scaffold(
@@ -452,14 +445,15 @@ fun DashboardScreen(navController: NavController) {
                 .fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (!arePermissionsGranted()) {
+            // Show only if permissions have NOT been granted
+            if (!hasPermissions) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text("Permissions Required", style = MaterialTheme.typography.titleMedium)
-                        Text("Please grant all permissions to enable monitoring.", style = MaterialTheme.typography.bodySmall)
+                        Text("Please grant location and SMS permissions to send GPS alerts.", style = MaterialTheme.typography.bodySmall)
                         Button(
                             onClick = { launcher.launch(permissionsToRequest) },
                             modifier = Modifier.padding(top = 8.dp)
@@ -470,7 +464,6 @@ fun DashboardScreen(navController: NavController) {
                 }
             }
 
-            // Time Selection
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("Active Monitoring Hours", style = MaterialTheme.typography.titleMedium)
@@ -502,7 +495,6 @@ fun DashboardScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Test Mode Toggle
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -523,9 +515,6 @@ fun DashboardScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Emergency Contacts - Removed manual entry as per user request
-            Spacer(modifier = Modifier.height(8.dp))
-
             Text(
                 text = "Monitoring Contacts",
                 style = MaterialTheme.typography.titleMedium,
@@ -536,7 +525,7 @@ fun DashboardScreen(navController: NavController) {
                 items(contacts) { contact ->
                     val isParent = contact == parentNumber
                     ListItem(
-                        headlineContent = { 
+                        headlineContent = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(contact)
                                 if (isParent) {
@@ -572,10 +561,17 @@ fun DashboardScreen(navController: NavController) {
 
             Button(
                 onClick = {
-                    if (!arePermissionsGranted()) {
+                    if (!hasPermissions) {
                         launcher.launch(permissionsToRequest)
                         return@Button
                     }
+
+                    if (!isGpsEnabled()) {
+                        Toast.makeText(context, "Please enable Location/GPS on your device", Toast.LENGTH_LONG).show()
+                        context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                        return@Button
+                    }
+
                     val intent = Intent(context, EmergencyDetectionService::class.java)
                     if (isServiceRunning) {
                         context.stopService(intent)
@@ -695,7 +691,7 @@ fun DetailsScreen(navController: NavController) {
                         .putString("parent_number", emergencyNumber)
                         .putString("police_station", policeStation)
                         .apply()
-                    
+
                     navController.navigate("dashboard") {
                         popUpTo("details") { inclusive = true }
                     }

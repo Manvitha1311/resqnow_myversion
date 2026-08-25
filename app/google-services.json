@@ -12,7 +12,12 @@
           "package_name": "com.resqnow.app"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "604955016073-6pg34892g2ufiqdv5h2r5eloutvqfthe.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyA1BI6SuI3F0HiXMr4ROL5OXhOybcJ2oac"
@@ -20,11 +25,15 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "604955016073-6pg34892g2ufiqdv5h2r5eloutvqfthe.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
   ],
   "configuration_version": "1"
 }
-

@@ -1,15 +1,25 @@
 package com.resqnow.app
 
+import android.util.Log
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.GoogleAuthProvider
+import kotlinx.coroutines.launch
 import android.Manifest
 import android.app.ActivityManager
 import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -147,8 +157,229 @@ fun ResQNowScreen(navController: NavController) {
 
 @Composable
 fun LoginScreen(navController: NavController) {
+
+    val context = LocalContext.current
+    val credentialManager = remember {
+        CredentialManager.create(context)
+    }
+
+    val scope = rememberCoroutineScope()
+    val auth = remember {
+        FirebaseAuth.getInstance()
+    }
+
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var isGoogleLoading by remember { mutableStateOf(false) }
+
+    fun navigateAfterLogin() {
+        navController.navigate("details") {
+            popUpTo("login") {
+                inclusive = true
+            }
+        }
+    }
+
+    fun startGoogleSignIn() {
+
+        scope.launch {
+
+            isGoogleLoading = true
+
+            try {
+
+                /*
+                 * Get the Web Client ID generated from
+                 * google-services.json.
+                 */
+                val serverClientId =
+                    context.getString(R.string.default_web_client_id)
+
+                /*
+                 * Google Sign-In request
+                 */
+                val googleIdOption =
+                    GetGoogleIdOption.Builder()
+                        .setServerClientId(serverClientId)
+                        .setFilterByAuthorizedAccounts(false)
+                        .build()
+
+                /*
+                 * Credential Manager request
+                 */
+                val request =
+                    GetCredentialRequest.Builder()
+                        .addCredentialOption(googleIdOption)
+                        .build()
+
+                /*
+                 * Show Google account selection
+                 */
+                val result =
+                    credentialManager.getCredential(
+                        request = request,
+                        context = context
+                    )
+
+                /*
+                 * Get the returned credential
+                 */
+                val credential = result.credential
+
+                if (
+                    credential is CustomCredential &&
+                    credential.type ==
+                    GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                ) {
+
+                    try {
+
+                        /*
+                         * Convert the credential into
+                         * Google ID token credential
+                         */
+                        val googleCredential =
+                            GoogleIdTokenCredential
+                                .createFrom(credential.data)
+
+                        val idToken = googleCredential.idToken
+
+                        /*
+                         * Convert Google token into
+                         * Firebase credential
+                         */
+                        val firebaseCredential =
+                            GoogleAuthProvider.getCredential(
+                                idToken,
+                                null
+                            )
+
+                        /*
+                         * Sign in to Firebase
+                         */
+                        auth.signInWithCredential(firebaseCredential)
+                            .addOnCompleteListener { task ->
+
+                                isGoogleLoading = false
+
+                                if (task.isSuccessful) {
+
+                                    val user = auth.currentUser
+
+                                    Toast.makeText(
+                                        context,
+                                        "Welcome ${user?.displayName ?: ""}",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+
+                                    /*
+                                     * Save Google user details
+                                     */
+                                    context
+                                        .getSharedPreferences(
+                                            "ResQNowPrefs",
+                                            Context.MODE_PRIVATE
+                                        )
+                                        .edit()
+                                        .putString(
+                                            "user_name",
+                                            user?.displayName ?: ""
+                                        )
+                                        .putString(
+                                            "user_email",
+                                            user?.email ?: ""
+                                        )
+                                        .apply()
+
+                                    /*
+                                     * Go to Details screen
+                                     */
+                                    navigateAfterLogin()
+
+                                } else {
+
+                                    Toast.makeText(
+                                        context,
+                                        "Firebase login failed: ${
+                                            task.exception?.message
+                                        }",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+
+                    } catch (e: GoogleIdTokenParsingException) {
+
+                        isGoogleLoading = false
+
+                        Toast.makeText(
+                            context,
+                            "Invalid Google credential",
+                            Toast.LENGTH_LONG
+                        ).show()
+
+                        Log.e(
+                            "GoogleSignIn",
+                            "Google credential parsing failed",
+                            e
+                        )
+                    }
+
+                } else {
+
+                    isGoogleLoading = false
+
+                    Toast.makeText(
+                        context,
+                        "Unexpected credential type",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+
+            } catch (e: NoCredentialException) {
+
+                isGoogleLoading = false
+
+                Toast.makeText(
+                    context,
+                    "No Google account found",
+                    Toast.LENGTH_LONG
+                ).show()
+
+            } catch (e: GetCredentialException) {
+
+                isGoogleLoading = false
+
+                Toast.makeText(
+                    context,
+                    "Google sign-in failed: ${e.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+
+                Log.e(
+                    "GoogleSignIn",
+                    "Credential Manager error",
+                    e
+                )
+
+            } catch (e: Exception) {
+
+                isGoogleLoading = false
+
+                Toast.makeText(
+                    context,
+                    "Google login error: ${e.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+
+                Log.e(
+                    "GoogleSignIn",
+                    "Unexpected error",
+                    e
+                )
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -156,6 +387,7 @@ fun LoginScreen(navController: NavController) {
             .background(Color.White),
         contentAlignment = Alignment.Center
     ) {
+
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(24.dp),
@@ -163,14 +395,19 @@ fun LoginScreen(navController: NavController) {
                 .fillMaxWidth()
                 .padding(24.dp)
         ) {
-            Spacer(modifier = Modifier.height(20.dp))
+
+            Spacer(
+                modifier = Modifier.height(20.dp)
+            )
 
             Text(
                 text = "🛡️",
                 fontSize = 60.sp
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(
+                modifier = Modifier.height(16.dp)
+            )
 
             Text(
                 text = "Welcome Back",
@@ -187,13 +424,30 @@ fun LoginScreen(navController: NavController) {
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(
+                modifier = Modifier.height(16.dp)
+            )
 
+            /*
+             * Email
+             */
             OutlinedTextField(
                 value = email,
-                onValueChange = { email = it },
-                label = { Text("Email Address", color = Color(0xFF64748B)) },
-                placeholder = { Text("user@example.com", color = Color(0xFFCBD5E1)) },
+                onValueChange = {
+                    email = it
+                },
+                label = {
+                    Text(
+                        "Email Address",
+                        color = Color(0xFF64748B)
+                    )
+                },
+                placeholder = {
+                    Text(
+                        "user@example.com",
+                        color = Color(0xFFCBD5E1)
+                    )
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp),
@@ -204,7 +458,6 @@ fun LoginScreen(navController: NavController) {
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color(0xFFF8FAFC),
                     unfocusedContainerColor = Color(0xFFF8FAFC),
-                    disabledContainerColor = Color(0xFFF8FAFC),
                     focusedIndicatorColor = Color(0xFFE11D48),
                     unfocusedIndicatorColor = Color(0xFFE2E8F0),
                     focusedLabelColor = Color(0xFFE11D48),
@@ -216,11 +469,26 @@ fun LoginScreen(navController: NavController) {
                 singleLine = true
             )
 
+            /*
+             * Password
+             */
             OutlinedTextField(
                 value = password,
-                onValueChange = { password = it },
-                label = { Text("Password", color = Color(0xFF64748B)) },
-                placeholder = { Text("Enter your password", color = Color(0xFFCBD5E1)) },
+                onValueChange = {
+                    password = it
+                },
+                label = {
+                    Text(
+                        "Password",
+                        color = Color(0xFF64748B)
+                    )
+                },
+                placeholder = {
+                    Text(
+                        "Enter your password",
+                        color = Color(0xFFCBD5E1)
+                    )
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp),
@@ -228,11 +496,11 @@ fun LoginScreen(navController: NavController) {
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Password
                 ),
-                visualTransformation = PasswordVisualTransformation(),
+                visualTransformation =
+                    PasswordVisualTransformation(),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color(0xFFF8FAFC),
                     unfocusedContainerColor = Color(0xFFF8FAFC),
-                    disabledContainerColor = Color(0xFFF8FAFC),
                     focusedIndicatorColor = Color(0xFFE11D48),
                     unfocusedIndicatorColor = Color(0xFFE2E8F0),
                     focusedLabelColor = Color(0xFFE11D48),
@@ -244,27 +512,16 @@ fun LoginScreen(navController: NavController) {
                 singleLine = true
             )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                horizontalArrangement = Arrangement.End
-            ) {
-                Text(
-                    text = "Forgot your password?",
-                    fontSize = 13.sp,
-                    color = Color(0xFFE11D48),
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.align(Alignment.CenterVertically)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
+            /*
+             * Login button
+             */
             Button(
                 onClick = {
+
                     navController.navigate("details") {
-                        popUpTo("login") { inclusive = true }
+                        popUpTo("login") {
+                            inclusive = true
+                        }
                     }
                 },
                 modifier = Modifier
@@ -284,35 +541,53 @@ fun LoginScreen(navController: NavController) {
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(
+                modifier = Modifier.height(8.dp)
+            )
 
+            /*
+             * OR divider
+             */
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement =
+                    Arrangement.spacedBy(12.dp)
             ) {
+
                 HorizontalDivider(
-                    modifier = Modifier.weight(1f).height(1.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(1.dp),
                     color = Color(0xFFE2E8F0)
                 )
+
                 Text(
                     text = "OR",
                     fontSize = 12.sp,
                     color = Color(0xFF64748B),
                     fontWeight = FontWeight.Medium
                 )
+
                 HorizontalDivider(
-                    modifier = Modifier.weight(1f).height(1.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(1.dp),
                     color = Color(0xFFE2E8F0)
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
+            /*
+             * Google Login
+             */
             OutlinedButton(
-                onClick = { },
+                onClick = {
+                    if (!isGoogleLoading) {
+                        startGoogleSignIn()
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp),
@@ -320,27 +595,54 @@ fun LoginScreen(navController: NavController) {
                 colors = ButtonDefaults.outlinedButtonColors(
                     contentColor = Color(0xFF0F172A)
                 ),
-                border = BorderStroke(1.dp, Color(0xFFE2E8F0))
-            ) {
-                Text(
-                    text = "🔍 Continue with Google",
-                    color = Color(0xFF0F172A),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = Color(0xFFE2E8F0)
                 )
+            ) {
+
+                if (isGoogleLoading) {
+
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp
+                    )
+
+                    Spacer(
+                        modifier = Modifier.width(8.dp)
+                    )
+
+                    Text(
+                        text = "Signing in..."
+                    )
+
+                } else {
+
+                    Text(
+                        text = "🔍 Continue with Google",
+                        color = Color(0xFF0F172A),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(
+                modifier = Modifier.height(16.dp)
+            )
 
             Row(
-                horizontalArrangement = Arrangement.Center,
+                horizontalArrangement =
+                    Arrangement.Center,
                 modifier = Modifier.fillMaxWidth()
             ) {
+
                 Text(
                     text = "Don't have an account? ",
                     fontSize = 13.sp,
                     color = Color(0xFF64748B)
                 )
+
                 Text(
                     text = "Sign Up",
                     fontSize = 13.sp,
@@ -365,6 +667,7 @@ fun DashboardScreen(navController: NavController) {
         val allContacts = if (parentNumber.isNotBlank()) savedContacts + parentNumber else savedContacts
         mutableStateOf(allContacts.toList())
     }
+    var newContact by remember { mutableStateOf("") }
 
     var startTime by remember {
         mutableStateOf(sharedPrefs.getString("start_time", "09:00") ?: "09:00")
@@ -394,31 +697,46 @@ fun DashboardScreen(navController: NavController) {
         }.toTypedArray()
     }
 
-    fun checkAllPermissions(): Boolean {
-        return permissionsToRequest.all {
-            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+    val backgroundLocationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            Toast.makeText(context, "Background location enabled — location will now work even when the screen is off.", Toast.LENGTH_LONG).show()
+        } else {
+            Toast.makeText(context, "Without \"Allow all the time\" location access, SOS location won't work when the screen is off.", Toast.LENGTH_LONG).show()
         }
     }
 
-    // Reactive state to control permission card visibility
-    var hasPermissions by remember { mutableStateOf(checkAllPermissions()) }
+    fun isBackgroundLocationGranted(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true // Not needed before Android 10
+        }
+    }
 
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
         val allGranted = permissions.entries.all { it.value }
-        hasPermissions = allGranted
         if (allGranted) {
-            Toast.makeText(context, "All Permissions Granted", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Permissions granted", Toast.LENGTH_SHORT).show()
+            // Background location must be requested separately, AFTER foreground is granted.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !isBackgroundLocationGranted()) {
+                backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            }
         } else {
-            Toast.makeText(context, "Location & SMS permissions are required for GPS features.", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Some permissions were denied. App may not function correctly.", Toast.LENGTH_LONG).show()
         }
     }
 
-    fun isGpsEnabled(): Boolean {
-        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        return locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
-                locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+    fun arePermissionsGranted(): Boolean {
+        return permissionsToRequest.all {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        } && isBackgroundLocationGranted()
     }
 
     Scaffold(
@@ -445,15 +763,14 @@ fun DashboardScreen(navController: NavController) {
                 .fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Show only if permissions have NOT been granted
-            if (!hasPermissions) {
+            if (!arePermissionsGranted()) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text("Permissions Required", style = MaterialTheme.typography.titleMedium)
-                        Text("Please grant location and SMS permissions to send GPS alerts.", style = MaterialTheme.typography.bodySmall)
+                        Text("Please grant all permissions to enable monitoring.", style = MaterialTheme.typography.bodySmall)
                         Button(
                             onClick = { launcher.launch(permissionsToRequest) },
                             modifier = Modifier.padding(top = 8.dp)
@@ -464,6 +781,7 @@ fun DashboardScreen(navController: NavController) {
                 }
             }
 
+            // Time Selection
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("Active Monitoring Hours", style = MaterialTheme.typography.titleMedium)
@@ -495,6 +813,7 @@ fun DashboardScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            // Test Mode Toggle
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -514,6 +833,9 @@ fun DashboardScreen(navController: NavController) {
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+
+            // Emergency Contacts - Removed manual entry as per user request
+            Spacer(modifier = Modifier.height(8.dp))
 
             Text(
                 text = "Monitoring Contacts",
@@ -561,17 +883,10 @@ fun DashboardScreen(navController: NavController) {
 
             Button(
                 onClick = {
-                    if (!hasPermissions) {
+                    if (!arePermissionsGranted()) {
                         launcher.launch(permissionsToRequest)
                         return@Button
                     }
-
-                    if (!isGpsEnabled()) {
-                        Toast.makeText(context, "Please enable Location/GPS on your device", Toast.LENGTH_LONG).show()
-                        context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                        return@Button
-                    }
-
                     val intent = Intent(context, EmergencyDetectionService::class.java)
                     if (isServiceRunning) {
                         context.stopService(intent)
